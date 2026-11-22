@@ -147,7 +147,7 @@ async function renderSessions(path){
      const saved=await api("/api/file?path="+encodeURIComponent(path));
      const statusSection=saved.content.split("\n## Session status\n")[1]?.split("\n## ")[0]||"";
      for(const line of statusSection.split("\n")){
-       const m=line.match(/^- (\\d{4}-\\d{2}-\\d{2} \\| [a-z]+): (.+)$/);
+       const m=line.match(/^- (\d{4}-\d{2}-\d{2} \| [a-z]+): (.+)$/);
        if(m){
          if(m[2]==="Not happening")sessionStatuses.set(m[1],{status:"Not happening",reason:"",comment:""});
          else try{const saved=JSON.parse(m[2]);if(saved.status==="Not happening")sessionStatuses.set(m[1],saved)}catch(e){}
