@@ -89,18 +89,16 @@ $("session-feedback-modal").addEventListener("click",e=>{if(e.target===$("sessio
 function tab(name){for(const id of ["week","plan"])show(id,id===name);document.querySelectorAll("[data-tab]").forEach(b=>b.className=b.dataset.tab===name?"primary":"secondary")}
 function populateSelect(select,paths){select.replaceChildren();for(const path of paths){const d=dateFromFile(path);if(!d)continue;const o=el("option",{value:path},weeksToGo(d)+" · "+humanDate(d));select.append(o)}}
 function setWeek(path){state.current=path}
-async function setSessionCancelled(path,iso,kind,cancelled){
+const cancellationReasons=["Minor injury","Significant injury","Illness","Fatigue / recovery","Calendar conflict","Weather / conditions","Change of training plan","Other"];
+async function setSessionCancelled(path,iso,kind,cancelled,reason="",comment=""){
  const latest=await api("/api/file?path="+encodeURIComponent(path));
- const heading="## Session status";
- const key=iso+" | "+kind;
- const lines=latest.content.split("\n");
- let start=lines.findIndex(line=>line.trim()===heading);
+ const lines=latest.content.split("\n"),key=iso+" | "+kind,heading="## Session status";
+ let start=lines.findIndex(l=>l.trim()===heading);
  if(start<0){lines.push("",heading);start=lines.length-1}
- let end=lines.findIndex((line,i)=>i>start&&/^## /.test(line));
- if(end<0)end=lines.length;
- const existing=lines.findIndex((line,i)=>i>start&&i<end&&line.startsWith("- "+key+":"));
- if(existing>=0)lines.splice(existing,1);
- if(cancelled)lines.splice(existing>=0?existing:end,0,"- "+key+": Not happening");
+ let end=lines.findIndex((l,i)=>i>start&&/^## /.test(l));if(end<0)end=lines.length;
+ const existing=lines.findIndex((l,i)=>i>start&&i<end&&l.startsWith("- "+key+":"));
+ if(existing>=0){lines.splice(existing,1);end--}
+ if(cancelled){if(!cancellationReasons.includes(reason))throw Error("Choose a reason");lines.splice(end,0,"- "+key+": "+JSON.stringify({status:"Not happening",reason,comment:comment.trim()}))}
  await api("/api/feedback",{method:"PUT",body:JSON.stringify({path,content:lines.join("\n"),sha:latest.sha})});
  await renderSessions(path);
 }
@@ -144,13 +142,16 @@ async function renderSessions(path){
      return;
    }
    // Read saved comments once per week, without exposing them in the public page source.
-   let feedbackByDate={},sessionStatuses=new Set();
+   let feedbackByDate={},sessionStatuses=new Map();
    try{
      const saved=await api("/api/file?path="+encodeURIComponent(path));
      const statusSection=saved.content.split("\n## Session status\n")[1]?.split("\n## ")[0]||"";
      for(const line of statusSection.split("\n")){
-       const m=line.match(/^- (\d{4}-\d{2}-\d{2} \| [a-z]+): Not happening$/);
-       if(m)sessionStatuses.add(m[1]);
+       const m=line.match(/^- (\\d{4}-\\d{2}-\\d{2} \\| [a-z]+): (.+)$/);
+       if(m){
+         if(m[2]==="Not happening")sessionStatuses.set(m[1],{status:"Not happening",reason:"",comment:""});
+         else try{const saved=JSON.parse(m[2]);if(saved.status==="Not happening")sessionStatuses.set(m[1],saved)}catch(e){}
+       }
      }
      for(const row of parseFeedback(saved.content)){
        if(row.section==="## Session comments"){
@@ -214,17 +215,27 @@ async function renderSessions(path){
            card.append(fold);
          }
        }else if(expected){
-         const statusKey=dayKey+" | "+expected;
-         const cancelled=sessionStatuses.has(statusKey);
-         card.append(el("p",{class:"muted"},cancelled?"⊘ Not happening":"○ Awaiting "+(expected==="run"?"planned run":expected==="strength"?"strength session":"bouldering activity")));
-         const button=el("button",{class:"secondary",type:"button"},cancelled?"Restore planned session":"Mark as not happening");
-         button.onclick=async()=>{
-           button.disabled=true;button.textContent="Saving…";
-           try{await setSessionCancelled(path,dayKey,expected,!cancelled)}
-           catch(e){button.disabled=false;button.textContent=cancelled?"Restore planned session":"Mark as not happening";alert("Could not save status: "+e.message)}
-         };
+         const statusKey=dayKey+" | "+expected,savedStatus=sessionStatuses.get(statusKey),cancelled=!!savedStatus;
+         card.append(el("p",{class:"muted"},cancelled?"⊘ Not happening"+(savedStatus.reason?" · "+savedStatus.reason:""):"○ Awaiting "+(expected==="run"?"planned run":expected==="strength"?"strength session":"bouldering activity")));
          const workoutFold=card.querySelector(".session-plan-fold");
-         if(workoutFold)workoutFold.append(button);
+         if(workoutFold){
+           const button=el("button",{class:"secondary",type:"button"},cancelled?"Restore planned session":"Mark as not happening");
+           workoutFold.append(button);
+           if(cancelled){
+             if(savedStatus.comment)workoutFold.append(el("p",{class:"muted"},savedStatus.comment));
+             button.onclick=async()=>{button.disabled=true;button.textContent="Saving…";try{await setSessionCancelled(path,dayKey,expected,false)}catch(e){button.disabled=false;button.textContent="Restore planned session";alert("Could not save status: "+e.message)}};
+           }else{
+             const form=el("div",{class:"session-status-form hidden"}),label=el("label",{},"Reason for not happening"),select=el("select",{});
+             select.append(el("option",{value:""},"Choose a reason"));
+             for(const reason of cancellationReasons)select.append(el("option",{value:reason},reason));
+             const commentLabel=el("label",{},"Additional comments (optional)"),comment=el("textarea",{rows:"2",placeholder:"Why was this session missed?"});
+             const save=el("button",{class:"secondary",type:"button"},"Save"),cancel=el("button",{class:"secondary",type:"button"},"Cancel");
+             form.append(label,select,commentLabel,comment,save,cancel);workoutFold.append(form);
+             button.onclick=()=>{form.classList.remove("hidden");button.classList.add("hidden")};
+             cancel.onclick=()=>{form.classList.add("hidden");button.classList.remove("hidden")};
+             save.onclick=async()=>{if(!select.value){alert("Please choose a reason.");return}save.disabled=true;save.textContent="Saving…";try{await setSessionCancelled(path,dayKey,expected,true,select.value,comment.value)}catch(e){save.disabled=false;save.textContent="Save";alert("Could not save status: "+e.message)}};
+           }
+         }
        }
        for(const activity of same){
          if(expected&&activityCategory(activity)===expected)continue;
