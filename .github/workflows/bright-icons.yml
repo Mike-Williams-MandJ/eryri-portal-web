@@ -1,0 +1,25 @@
+name: Generate bright PWA icons
+on:
+  push:
+    branches: [main]
+    paths: ['eryri-icon.svg', '.github/workflows/bright-icons.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  icons:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y librsvg2-bin fonts-liberation
+      - run: |
+          for size in 180 192 512; do
+            rsvg-convert -w "$size" -h "$size" eryri-icon.svg -o "eryri-bright-$size.png"
+          done
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add eryri-bright-*.png
+          if ! git diff --cached --quiet; then
+            git commit -m 'Generate bright Eryri PWA icons'
+            git push
+          fi
