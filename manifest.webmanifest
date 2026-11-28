@@ -3,17 +3,17 @@
   "short_name": "Eryri 56K",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#f8fbff",
-  "theme_color": "#e4f2ff",
+  "background_color": "#fff9e8",
+  "theme_color": "#83d6fa",
   "icons": [
     {
-      "src": "./eryri-sky-192.png",
+      "src": "./eryri-may-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./eryri-sky-512.png",
+      "src": "./eryri-may-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
