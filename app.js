@@ -317,8 +317,8 @@ function renderFeedbackForm(content){
  const root=$("feedbackfields");root.replaceChildren();
  state.feedbackRows=parseFeedback(content).filter(row=>row.section==="## Weekly observations");
  if(!state.feedbackRows.length){
-  root.append(el("p",{class:"muted"},"No weekly observations are available in this format. Use Advanced to edit the original Markdown."));
-  show("advanced",true);$("advancedtoggle").textContent="Hide advanced editor";return;
+  root.append(el("p",{class:"muted"},"No weekly observation fields are available for this week."));
+  return;
  }
  let last="";
  for(const row of state.feedbackRows){
@@ -329,23 +329,7 @@ function renderFeedbackForm(content){
   wrap.append(label,area);root.append(wrap);
  }
 }
-function collectFeedback(){
- if(!$("advanced").classList.contains("hidden"))return $("editor").value;
- const lines=state.feedbackOriginal.split("\n");
- for(const row of state.feedbackRows){
-  const v=row.area.value.trim().replace(/\r?\n/g,"; ");
-  lines[row.index]="- "+row.label+": "+(v||"**Not supplied**");
- }
- return lines.join("\n");
-}
-$("advancedtoggle").onclick=()=>{
- const open=$("advanced").classList.contains("hidden");
- if(open){$("editor").value=collectFeedback();}
- else {renderFeedbackForm($("editor").value);state.feedbackOriginal=$("editor").value;}
- show("advanced",open);
- $("advancedtoggle").textContent=open?"Hide advanced editor":"Advanced: edit original Markdown";
-};
-async function loadFeedback(path){if(state.dirty&&!confirm("Discard unsaved feedback edits?"))return false;try{const r=await api("/api/file?path="+encodeURIComponent(path));$("editor").value=r.content;state.feedbackOriginal=r.content;show("advanced",false);$("advancedtoggle").textContent="Advanced: edit original Markdown";renderFeedbackForm(r.content);state.sha=r.sha;state.dirty=false;$("savestatus").textContent="Loaded from GitHub.";return true}catch(e){$("savestatus").textContent=e.message;return false}}
+async function loadFeedback(path){if(state.dirty&&!confirm("Discard unsaved feedback edits?"))return false;try{const r=await api("/api/file?path="+encodeURIComponent(path));state.feedbackOriginal=r.content;renderFeedbackForm(r.content);state.sha=r.sha;state.dirty=false;$("savestatus").textContent="Loaded from GitHub.";return true}catch(e){$("savestatus").textContent=e.message;return false}}
 async function loadIndex(){const r=await api("/api/index");state.files=r.files||[];state.feedback=state.files.filter(x=>/^feedback\/week\d+-\d{4}-\d{2}-\d{2}\.md$/.test(x)).sort().reverse();populateSelect($("weekselect"),state.feedback);const documents=$("documents");documents.replaceChildren();
 
 const schedule=el("div",{class:"card"});const scheduleTitle=el("h3",{},"Eryri 56K · training programme");const scheduleSelect=el("select",{});const scheduleDetails=el("div",{});schedule.append(scheduleTitle,scheduleSelect,scheduleDetails);documents.append(schedule);
@@ -399,7 +383,6 @@ $("signin").onclick=begin;$("signout").onclick=()=>{const token=state.token;stat
 async function apiLogout(token){if(API&&token)try{await fetch(API+"/auth/logout",{method:"POST",headers:{"Authorization":"Bearer "+token}})}catch{}}
 document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>tab(b.dataset.tab));
 $("weekselect").onchange=async e=>{const path=e.target.value,previous=state.current;if(!await loadFeedback(path)){e.target.value=previous;return}setWeek(path);await loadActivities();await renderSessions(path)};
-$("editor").oninput=()=>{state.dirty=true;$("savestatus").textContent="Unsaved changes"};
 $("reload").onclick=()=>loadFeedback($("weekselect").value);
 $("save").onclick=async()=>{
  const button=$("save");button.disabled=true;$("savestatus").textContent="Saving…";
@@ -419,7 +402,7 @@ $("save").onclick=async()=>{
   }
   const content=lines.join("\n");
   const r=await api("/api/feedback",{method:"PUT",body:JSON.stringify({path,content,sha:latest.sha})});
-  state.sha=r.sha;state.feedbackOriginal=content;$("editor").value=content;renderFeedbackForm(content);state.dirty=false;
+  state.sha=r.sha;state.feedbackOriginal=content;renderFeedbackForm(content);state.dirty=false;
   $("savestatus").textContent="Saved to GitHub · "+new Date().toLocaleTimeString("en-GB");
   await renderSessions(path);
  }catch(e){$("savestatus").textContent="Not saved: "+e.message}
