@@ -60,7 +60,7 @@ async function openSessionFeedback(date){
   if(modal.dataset.path!==path||modal.classList.contains("hidden"))return;
   const row=parseFeedback(r.content).find(x=>x.label.startsWith(prefix));
   if(!row)throw Error("No feedback entry exists for this session.");
-  area.value=row.value.replace(/\\n/g,"\n");area.dataset.original=row.value;area.disabled=false;save.disabled=false;$("session-feedback-message").textContent="Edit your comments, then save to GitHub.";
+  area.value=row.value.replace(/\\n/g,"\n");area.dataset.original=row.value;area.disabled=false;save.disabled=false;$("session-feedback-message").textContent="Edit your comments, then tap Save.";
  }catch(e){$("session-feedback-message").textContent="Could not load feedback: "+e.message}
 }
 async function saveSessionFeedback(){
@@ -329,7 +329,7 @@ function renderFeedbackForm(content){
   wrap.append(label,area);root.append(wrap);
  }
 }
-async function loadFeedback(path){if(state.dirty&&!confirm("Discard unsaved feedback edits?"))return false;try{const r=await api("/api/file?path="+encodeURIComponent(path));state.feedbackOriginal=r.content;renderFeedbackForm(r.content);state.sha=r.sha;state.dirty=false;$("savestatus").textContent="Loaded from GitHub.";return true}catch(e){$("savestatus").textContent=e.message;return false}}
+async function loadFeedback(path){if(state.dirty&&!confirm("Discard unsaved feedback edits?"))return false;try{const r=await api("/api/file?path="+encodeURIComponent(path));state.feedbackOriginal=r.content;renderFeedbackForm(r.content);state.sha=r.sha;state.dirty=false;$("savestatus").textContent="";return true}catch(e){$("savestatus").textContent=e.message;return false}}
 async function loadIndex(){const r=await api("/api/index");state.files=r.files||[];state.feedback=state.files.filter(x=>/^feedback\/week\d+-\d{4}-\d{2}-\d{2}\.md$/.test(x)).sort().reverse();populateSelect($("weekselect"),state.feedback);const documents=$("documents");documents.replaceChildren();
 
 const schedule=el("div",{class:"card"});const scheduleTitle=el("h3",{},"Eryri 56K · training programme");const scheduleSelect=el("select",{});const scheduleDetails=el("div",{});schedule.append(scheduleTitle,scheduleSelect,scheduleDetails);documents.append(schedule);
