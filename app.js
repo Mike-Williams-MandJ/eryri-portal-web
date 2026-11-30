@@ -330,7 +330,78 @@ function renderFeedbackForm(content){
  }
 }
 async function loadFeedback(path){if(state.dirty&&!confirm("Discard unsaved feedback edits?"))return false;try{const r=await api("/api/file?path="+encodeURIComponent(path));state.feedbackOriginal=r.content;renderFeedbackForm(r.content);state.sha=r.sha;state.dirty=false;$("savestatus").textContent="";return true}catch(e){$("savestatus").textContent=e.message;return false}}
-async function loadIndex(){const r=await api("/api/index");state.files=r.files||[];state.feedback=state.files.filter(x=>/^feedback\/week\d+-\d{4}-\d{2}-\d{2}\.md$/.test(x)).sort().reverse();populateSelect($("weekselect"),state.feedback);const documents=$("documents");documents.replaceChildren();
+function ukWeekStart(now=new Date()){
+ const today=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/London",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
+ const date=new Date(today+"T12:00:00Z");
+ date.setUTCDate(date.getUTCDate()-((date.getUTCDay()+6)%7));
+ return date.toISOString().slice(0,10);
+}
+let checkedMonday, currentWeekAvailable=false, checkingWeek=false;
+function indexWeeks(files){
+ state.files=files;
+ state.feedback=files.filter(path=>/^feedback\/week\d+-\d{4}-\d{2}-\d{2}\.md$/.test(path))
+  .sort((a,b)=>dateFromFile(b).localeCompare(dateFromFile(a)));
+}
+function weekMessage(message){
+ $("week-availability").textContent=message;
+ show("week-availability",Boolean(message));
+}
+function canRefreshWeek(){
+ return state.token&&!state.dirty&&!$("weekselect").disabled&&$("session-feedback-modal").classList.contains("hidden");
+}
+async function refreshCurrentWeek(initial=false){
+ const monday=ukWeekStart();
+ if(checkingWeek||!canRefreshWeek()||(!initial&&checkedMonday===undefined))return;
+ if(checkedMonday===monday&&currentWeekAvailable)return;
+ checkingWeek=true;
+ const select=$("weekselect");
+ try{
+  if(!initial){
+   const index=await api("/api/index");
+   if(!canRefreshWeek())return;
+   indexWeeks(index.files||[]);
+  }
+  if(ukWeekStart()!==monday)return;
+  const target=state.feedback.find(path=>dateFromFile(path)===monday);
+  const published=target&&state.files.includes("automation/strength/week"+workoutWeekId(monday)+".json");
+  if(!published&&checkedMonday===monday)return;
+  select.disabled=true;
+  populateSelect(select,state.feedback);
+  checkedMonday=monday;
+  currentWeekAvailable=false;
+  setWeek(null);
+  ++sessionsRenderId;
+  $("sessions").replaceChildren();
+  show("weekly-observations",false);
+  if(published&&await loadFeedback(target)){
+   currentWeekAvailable=true;
+   select.value=target;
+   setWeek(target);
+   weekMessage("");
+   show("weekly-observations",true);
+   await loadActivities();
+   await renderSessions(target);
+   return;
+  }
+  const pending=el("option",{value:""},"This week · "+humanDate(monday));
+  pending.disabled=true;
+  select.prepend(pending);
+  select.value="";
+  weekMessage(published?"Could not load this week's feedback. The app will retry."
+   :"This week's approved plan hasn't been published yet. You can choose an earlier week above.");
+ }catch(e){
+  if(initial)throw e;
+  weekMessage("Could not check for this week's plan. "+e.message);
+ }finally{
+  select.disabled=false;
+  checkingWeek=false;
+ }
+}
+async function loadIndex(){
+ const r=await api("/api/index");
+ indexWeeks(r.files||[]);
+ const documents=$("documents");
+ documents.replaceChildren();
 
 const schedule=el("div",{class:"card"});const scheduleTitle=el("h3",{},"Eryri 56K · training programme");const scheduleSelect=el("select",{});const scheduleDetails=el("div",{});schedule.append(scheduleTitle,scheduleSelect,scheduleDetails);documents.append(schedule);
 try{const result=await api("/api/file?path="+encodeURIComponent("plans/approved-29-week-summary-2026-10-26.md"));const rows=result.content.split("\n").filter(line=>/^\d+\|\d{4}-\d\d-\d\d\|/.test(line)).map(line=>line.split("|"));for(const r of rows){const option=el("option",{},"Week "+r[0]+" · "+r[1]+" · "+r[2]);option.value=r[0];scheduleSelect.append(option)}
@@ -352,7 +423,9 @@ for(const path of allowed){
  }catch(e){content.replaceChildren(el("p",{class:"danger"},e.message));content.classList.remove("hidden");b.textContent="Retry"}finally{b.disabled=false}};
  card.append(b,content);documents.append(card);
 }
-const today=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/London",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());const target=state.feedback.find(p=>dateFromFile(p)<=today)||state.feedback[0];if(target){$("weekselect").value=target;await loadFeedback(target);setWeek(target);await loadActivities();await renderSessions(target)}show("main",true);show("signout",true);show("signin",false);status("")}
+ await refreshCurrentWeek(true);
+ show("main",true);show("signout",true);show("signin",false);status("");
+}
 async function begin(){if(!API){status("API not configured yet; see deployment guide.",true);return}location.href=API+"/auth/start"}
 async function exchangeTicket(){const fragment=new URLSearchParams(location.hash.slice(1));const ticket=fragment.get("ticket");if(!ticket)return;history.replaceState(null,"",location.pathname+location.search);const r=await fetch(API+"/auth/exchange",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ticket})});const data=await r.json();if(!r.ok)throw Error(data.error||"Sign-in failed");state.token=data.session;sessionStorage.setItem("eryri_session",state.token)}
 $("refresh").onclick=async()=>{
@@ -382,7 +455,20 @@ $("refresh").onclick=async()=>{
 $("signin").onclick=begin;$("signout").onclick=()=>{const token=state.token;state.token="";sessionStorage.removeItem("eryri_session");apiLogout(token);show("main",false);show("signin",true);show("signout",false);status("Signed out.")};
 async function apiLogout(token){if(API&&token)try{await fetch(API+"/auth/logout",{method:"POST",headers:{"Authorization":"Bearer "+token}})}catch{}}
 document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>tab(b.dataset.tab));
-$("weekselect").onchange=async e=>{const path=e.target.value,previous=state.current;if(!await loadFeedback(path)){e.target.value=previous;return}setWeek(path);await loadActivities();await renderSessions(path)};
+$("weekselect").onchange=async e=>{
+ const select=e.target,path=select.value,previous=state.current;
+ select.disabled=true;
+ try{
+  if(!await loadFeedback(path)){select.value=previous||"";return}
+  setWeek(path);
+  show("weekly-observations",true);
+  await loadActivities();
+  await renderSessions(path);
+ }finally{select.disabled=false}
+};
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)void refreshCurrentWeek()});
+window.addEventListener("pageshow",()=>{if(!document.hidden)void refreshCurrentWeek()});
+setInterval(()=>{if(!document.hidden)void refreshCurrentWeek()},60000);
 $("reload").onclick=()=>loadFeedback($("weekselect").value);
 $("save").onclick=async()=>{
  const button=$("save");button.disabled=true;$("savestatus").textContent="Saving…";
