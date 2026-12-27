@@ -206,7 +206,7 @@ async function renderSessions(path){
      card.append(el("h3",{},date+" · "+title));
      if(session.kind==="rest"||title==="Rest day"){
        card.append(el("p",{class:"muted"},"No workout planned"));
-       if(details&&details!=="No scheduled activity.")card.append(el("p",{class:"muted"},details));
+       if(details&&!/^no (?:scheduled activity|scheduled workout|structured exercise|workout planned)[.!]?$/i.test(details.trim()))card.append(el("p",{class:"muted"},details));
      }else{
      const planFold=el("details",{class:"session-plan-fold"});
      if(state.feedbackOpen[path+"|plan|"+date])planFold.open=true;

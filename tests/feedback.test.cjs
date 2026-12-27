@@ -113,3 +113,15 @@ test('rest and recovery days show no workout planned rather than workout details
  const tuesday=cards.find(c=>c.querySelector('h3')?.textContent.startsWith('Tue 22 Dec'));
  assert.equal(tuesday.querySelector('.session-plan-fold').querySelector('summary').textContent,'Workout details');
 });
+
+test('rest cards suppress duplicate no-workout wording but retain meaningful recovery notes',async()=>{
+ const f=fixture(base,{render:true});
+ f.run('weeklyWorkoutData=async()=>({strength:{start_date:"2026-12-21",schedule:[{date:"2026-12-21",kind:"rest",title:"Rest and recovery",details:"No structured exercise."},{date:"2026-12-23",kind:"rest",title:"Rest and recovery",details:"Monitor recovery."}]}})');
+ await f.run('renderSessions($("weekselect").value)');
+ const cards=f.get('sessions').children;
+ const monday=cards.find(c=>c.querySelector('h3')?.textContent.startsWith('Mon 21 Dec'));
+ assert.equal(monday.querySelectorAll('p').filter(n=>n.textContent==='No workout planned').length,1);
+ assert.ok(!monday.querySelectorAll('p').some(n=>n.textContent==='No structured exercise.'));
+ const wednesday=cards.find(c=>c.querySelector('h3')?.textContent.startsWith('Wed 23 Dec'));
+ assert.ok(wednesday.querySelectorAll('p').some(n=>n.textContent==='Monitor recovery.'));
+});
