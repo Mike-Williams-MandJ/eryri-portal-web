@@ -3,9 +3,16 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const source=fs.readFileSync(require('node:path').join(__dirname,'..','app.js'),'utf8');
-function fixture(content){
+function fixture(content,{render=false,activitiesFetched=false}={}){
  const nodes=new Map();
- function node(){const classes=new Set(['hidden']);return {value:'',dataset:{},disabled:false,textContent:'',classList:{add:x=>classes.add(x),remove:x=>classes.delete(x),contains:x=>classes.has(x),toggle:(x,on)=>on?classes.add(x):classes.delete(x)},addEventListener(){},setAttribute(){},append(){},replaceChildren(){}}}
+ function node(tag=""){
+  const classes=new Set(['hidden']);
+  const result={tag,children:[],value:'',dataset:{},disabled:false,textContent:'',className:'',open:false,classList:{add:x=>classes.add(x),remove:x=>classes.delete(x),contains:x=>classes.has(x),toggle:(x,on)=>on?classes.add(x):classes.delete(x)},addEventListener(){},setAttribute(){},append(...children){this.children.push(...children)},replaceChildren(...children){this.children=children},
+   querySelectorAll(selector){const matches=n=>selector.startsWith(".")?n.className?.split(" ").includes(selector.slice(1)):n.tag===selector;return this.children.flatMap(n=>[...(matches(n)?[n]:[]),...(n.querySelectorAll?.(selector)||[])])},
+   querySelector(selector){return this.querySelectorAll(selector)[0]||null}
+  };
+  return result;
+ }
  function get(id){if(!nodes.has(id))nodes.set(id,node());return nodes.get(id)}
  get('weekselect').value='feedback/week09-2026-12-21.md';
  let writes=0,readError=false;
@@ -14,7 +21,10 @@ function fixture(content){
   if(url.endsWith('/api/feedback')){const body=JSON.parse(opts.body);assert.equal(body.sha,'abc');assert.equal(body.path,get('weekselect').value);content=body.content;writes++;return {ok:true,json:async()=>({sha:'def'})}}
   throw new Error('Unexpected request '+url)
  }});
- vm.runInContext(source,ctx);vm.runInContext('renderSessions=async()=>{}',ctx);
+ vm.runInContext(source,ctx);
+ if(render){
+  vm.runInContext('weeklyWorkoutData=async()=>({strength:{start_date:"2026-12-21",schedule:[{date:"2026-12-22",title:"Easy run",kind:"run"},{date:"2026-12-24",title:"Easy run",kind:"run"},{date:"2026-12-26",title:"Easy run",kind:"run"}]}});state.activitiesFetched='+activitiesFetched,ctx);
+ }else vm.runInContext('renderSessions=async()=>{}',ctx);
  return {get,run:s=>vm.runInContext(s,ctx),get content(){return content},set content(v){content=v},get writes(){return writes},fail(){readError=true}};
 }
 const base='# Eryri test\n\n## Session comments\n- Tuesday 22 December — Easy run: Existing\n- Thursday 24 December — Run: **Not supplied**\n\n## Weekly observations\n- Recovery and energy: Existing energy\n\n## Session status\n- 2026-12-24 | run: Not happening\n';
@@ -46,4 +56,31 @@ test('weekly form supplies missing fields and saves only changed values',async()
 test('weekly missing section created; concurrent edit rejected',async()=>{
  const f=fixture('# Eryri test\n\n## Notes\nKeep me\n');await f.run('loadFeedback($("weekselect").value)');f.run('state.feedbackRows[0].area.value="Fresh"');await f.run('$("save").onclick()');assert.match(f.content,/## Weekly observations\n- Recovery and energy: Fresh/);assert.match(f.content,/## Notes\nKeep me/);
  f.run('state.feedbackRows[0].area.value="Mine"');f.content=f.content.replace('Fresh','Other device');await f.run('$("save").onclick()');assert.equal(f.writes,1);assert.match(f.get('savestatus').textContent,/changed on another device/);
+});
+
+test('rendered cards show saved daily and cancellation comments even when collapsed plan or unavailable sync',async()=>{
+ const content=base.replace('- 2026-12-24 | run: Not happening','- 2026-12-24 | run: {"status":"Not happening","reason":"Calendar conflict","comment":"Thursday cancellation note"}\n- 2026-12-26 | run: {"status":"Not happening","reason":"Calendar conflict","comment":"Saturday cancellation note"}');
+ for(const activitiesFetched of [false,true]){
+  const f=fixture(content,{render:true,activitiesFetched});
+  await f.run('renderSessions($("weekselect").value)');
+  const cards=f.get('sessions').children;
+  for(const [day,note] of [['Tue 22 Dec','Existing'],['Thu 24 Dec','Thursday cancellation note'],['Sat 26 Dec','Saturday cancellation note']]){
+   const card=cards.find(c=>c.querySelector('h3')?.textContent.startsWith(day));assert.ok(card,day);
+   const fold=card.querySelector('.session-feedback-fold');assert.ok(fold,day);
+   assert.equal(fold.open,true,day);
+   assert.equal(fold.querySelector('summary').textContent,'View feedback');
+   assert.ok(fold.querySelectorAll('.session-feedback-copy').some(n=>n.textContent===note),day);
+   assert.ok(!fold.querySelectorAll('.session-feedback-copy').some(n=>n.textContent==='No feedback recorded for this session.'),day);
+  }
+  const sunday=cards.find(c=>c.querySelector('h3')?.textContent.startsWith('Sun 27 Dec'));
+  assert.equal(sunday.querySelector('.session-feedback-fold').querySelector('summary').textContent,'No feedback yet');
+  assert.equal(f.writes,0);
+ }
+});
+test('new date-only feedback appears immediately on the card after saving',async()=>{
+ const f=fixture(base,{render:true});
+ await f.run('openSessionFeedback("Sun 27 Dec")');
+ f.get('session-feedback-text').value='New Sunday note';f.run('sessionSaveState()');await f.run('saveSessionFeedback()');
+ const sunday=f.get('sessions').children.find(c=>c.querySelector('h3')?.textContent.startsWith('Sun 27 Dec'));
+ assert.equal(sunday.querySelector('.session-feedback-fold').querySelector('.session-feedback-copy').textContent,'New Sunday note');
 });

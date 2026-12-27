@@ -52,6 +52,23 @@ let modalSaving=false, modalLoadId=0;
 function sessionRow(content,prefix){
  return parseFeedback(content).find(x=>x.section==="## Session comments"&&(x.label===prefix||x.label.startsWith(prefix+" — ")||x.label.startsWith(prefix+" – ")||x.label.startsWith(prefix+" - ")));
 }
+function parseSessionStatuses(content){
+ const statuses=new Map(),lines=content.split("\n");
+ let section="";
+ for(const line of lines){
+  if(/^##\s+/.test(line)){section=line.trim();continue}
+  if(section!=="## Session status")continue;
+  const m=line.match(/^- (\d{4}-\d{2}-\d{2} \| [a-z]+): (.+)$/);
+  if(!m)continue;
+  if(m[2]==="Not happening")statuses.set(m[1],{status:"Not happening",reason:"",comment:""});
+  else try{const entry=JSON.parse(m[2]);if(entry.status==="Not happening")statuses.set(m[1],entry)}catch(e){}
+ }
+ return statuses;
+}
+function dailyStatusComments(statuses,iso){
+ return Array.from(statuses.entries()).filter(([key,entry])=>key.startsWith(iso+" | ")&&typeof entry.comment==="string"&&entry.comment.trim())
+  .map(([key,entry])=>({kind:key.split(" | ")[1],comment:entry.comment}));
+}
 function insertFeedbackRow(content,section,label,value){
  const lines=content.split("\n");
  let start=lines.findIndex(l=>l.trim()===section);
@@ -177,27 +194,11 @@ async function renderSessions(path){
      return;
    }
    // Read saved comments once per week, without exposing them in the public page source.
-   let feedbackByDate={},sessionStatuses=new Map();
+   let savedFeedback="",sessionStatuses=new Map();
    try{
      const saved=await api("/api/file?path="+encodeURIComponent(path));
-     const statusSection=saved.content.split("\n## Session status\n")[1]?.split("\n## ")[0]||"";
-     for(const line of statusSection.split("\n")){
-       const m=line.match(/^- (\d{4}-\d{2}-\d{2} \| [a-z]+): (.+)$/);
-       if(m){
-         if(m[2]==="Not happening")sessionStatuses.set(m[1],{status:"Not happening",reason:"",comment:""});
-         else try{const saved=JSON.parse(m[2]);if(saved.status==="Not happening")sessionStatuses.set(m[1],saved)}catch(e){}
-       }
-     }
-     for(const row of parseFeedback(saved.content)){
-       if(row.section==="## Session comments"){
-         const matched=row.label.match(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday) (\d{1,2}) (\w+)/);
-         if(matched){
-           const shortDay=matched[1].slice(0,3);
-           const shortMonth=matched[3].slice(0,3);
-           feedbackByDate[shortDay+" "+Number(matched[2])+" "+shortMonth]=row.value;
-         }
-       }
-     }
+     savedFeedback=saved.content;
+     sessionStatuses=parseSessionStatuses(savedFeedback);
    }catch(e){root.append(el("p",{class:"muted"},"Feedback could not be loaded: "+e.message))}
    if(renderId!==sessionsRenderId)return;
    const makeCard=(date,title,details,pack,session={})=>{
@@ -257,7 +258,6 @@ async function renderSessions(path){
            const button=el("button",{class:"secondary",type:"button"},cancelled?"Restore planned session":"Mark as not happening");
            workoutFold.append(button);
            if(cancelled){
-             if(savedStatus.comment)workoutFold.append(el("p",{class:"muted"},savedStatus.comment));
              button.onclick=async()=>{button.disabled=true;button.textContent="Saving…";try{await setSessionCancelled(path,dayKey,expected,false)}catch(e){button.disabled=false;button.textContent="Restore planned session";alert("Could not save status: "+e.message)}};
            }else{
              const form=el("div",{class:"session-status-form hidden"}),label=el("label",{},"Reason for not happening"),select=el("select",{});
@@ -287,18 +287,27 @@ async function renderSessions(path){
        }
      }
 
-     if(sessionFeedbackPrefix(date,d)){
-       const feedback=feedbackByDate[sessionFeedbackPrefix(date,d)]||"";
+     const prefix=sessionFeedbackPrefix(date,d);
+     if(prefix){
+       // The editor and display share exactly the same date/section lookup.
+       const feedback=sessionRow(savedFeedback,prefix)?.value||"";
+       const statusComments=dailyStatusComments(sessionStatuses,activityDateKey(date,d));
+       const hasFeedback=!!feedback||statusComments.length>0;
        const details=el("details",{class:"session-feedback-fold"});
-       if(state.feedbackOpen[path+"|"+date])details.open=true;
-       const summary=el("summary",{},feedback?"View feedback":"No feedback yet");
-       details.append(summary);
-       const content=el("p",{class:"session-feedback-copy"},feedback.replace(/\\n/g,"\n")||"No feedback recorded for this session.");
-       details.append(content);
-       const b=el("button",{class:"secondary",type:"button"},feedback?"Edit feedback":"Enter feedback");
-       b.onclick=()=>openSessionFeedback(date);
-       details.append(b);
-       details.addEventListener("toggle",()=>{state.feedbackOpen[path+"|"+date]=details.open});
+       const foldKey=path+"|"+date;
+       details.open=state.feedbackOpen[foldKey]??hasFeedback;
+       details.append(el("summary",{},hasFeedback?"View feedback":"No feedback yet"));
+       if(feedback)details.append(el("p",{class:"session-feedback-copy"},sessionText(feedback)));
+       for(const note of statusComments){
+         const kind=note.kind.charAt(0).toUpperCase()+note.kind.slice(1);
+         details.append(el("p",{class:"muted"},kind+" · Not happening comment"));
+         details.append(el("p",{class:"session-feedback-copy"},note.comment));
+       }
+       if(!hasFeedback)details.append(el("p",{class:"session-feedback-copy"},"No feedback recorded for this session."));
+       const button=el("button",{class:"secondary",type:"button"},feedback?"Edit feedback":"Enter feedback");
+       button.onclick=()=>openSessionFeedback(date);
+       details.append(button);
+       details.addEventListener("toggle",()=>{state.feedbackOpen[foldKey]=details.open});
        card.append(details);
      }
      root.append(card);
