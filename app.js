@@ -48,41 +48,76 @@ function sessionFeedbackPrefix(label,weekStart){
  if(!iso)return null;
  return new Date(iso+"T12:00:00Z").toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long",timeZone:"UTC"});
 }
-let modalSaving=false;
-function closeSessionFeedback(){if(modalSaving)return;if($("session-feedback-text").value!==$("session-feedback-text").dataset.original&&!confirm("Discard unsaved session feedback?"))return;$("session-feedback-modal").classList.add("hidden");$("session-feedback-text").value="";$("session-feedback-message").textContent="";}
+let modalSaving=false, modalLoadId=0;
+function sessionRow(content,prefix){
+ return parseFeedback(content).find(x=>x.section==="## Session comments"&&(x.label===prefix||x.label.startsWith(prefix+" — ")||x.label.startsWith(prefix+" – ")||x.label.startsWith(prefix+" - ")));
+}
+function insertFeedbackRow(content,section,label,value){
+ const lines=content.split("\n");
+ let start=lines.findIndex(l=>l.trim()===section);
+ if(start<0){
+  if(lines[lines.length-1]!=="")lines.push("");
+  lines.push(section,"");
+  start=lines.length-2;
+ }
+ let end=lines.findIndex((l,i)=>i>start&&/^##\s+/.test(l));
+ if(end<0)end=lines.length;
+ while(end>start+1&&!lines[end-1].trim())end--;
+ lines.splice(end,0,"- "+label+": "+(value||"**Not supplied**"));
+ return lines.join("\n");
+}
+function updateFeedbackRow(content,section,label,value,row){
+ if(!row)return value?insertFeedbackRow(content,section,label,value):content;
+ const lines=content.split("\n");
+ lines[row.index]="- "+row.label+": "+(value||"**Not supplied**");
+ return lines.join("\n");
+}
+function sessionText(value){return value.replace(/\\n/g,"\n")}
+function sessionValue(text){return text.trim().replace(/\r?\n/g,"\\n")}
+function sessionSaveState(){
+ const area=$("session-feedback-text");
+ $("session-feedback-save").disabled=modalSaving||area.disabled||sessionValue(area.value)===sessionValue(area.dataset.original||"");
+}
+function closeSessionFeedback(){
+ if(modalSaving)return;
+ const area=$("session-feedback-text");
+ if(!area.disabled&&sessionValue(area.value)!==sessionValue(area.dataset.original||"")&&!confirm("Discard unsaved session feedback?"))return;
+ modalLoadId++;
+ $("session-feedback-modal").classList.add("hidden");area.value="";area.dataset.original="";area.disabled=true;sessionSaveState();$("session-feedback-message").textContent="";
+}
 async function openSessionFeedback(date){
  const path=$("weekselect").value, prefix=sessionFeedbackPrefix(date,dateFromFile(path));
- if(!prefix)return;
- const modal=$("session-feedback-modal"),area=$("session-feedback-text"),save=$("session-feedback-save");
- modal.classList.remove("hidden");$("session-feedback-title").textContent=date+" · Feedback";$("session-feedback-message").textContent="Loading saved feedback…";area.disabled=true;save.disabled=true;modal.dataset.path=path;modal.dataset.prefix=prefix;
+ if(!prefix||modalSaving)return;
+ const id=++modalLoadId,modal=$("session-feedback-modal"),area=$("session-feedback-text");
+ modal.classList.remove("hidden");$("session-feedback-title").textContent=date+" · Feedback";$("session-feedback-message").textContent="Loading saved feedback…";
+ area.value="";area.dataset.original="";area.disabled=true;sessionSaveState();modal.dataset.path=path;modal.dataset.prefix=prefix;
  try{
   const r=await api("/api/file?path="+encodeURIComponent(path));
-  if(modal.dataset.path!==path||modal.classList.contains("hidden"))return;
-  const row=parseFeedback(r.content).find(x=>x.label.startsWith(prefix));
-  if(!row)throw Error("No feedback entry exists for this session.");
-  area.value=row.value.replace(/\\n/g,"\n");area.dataset.original=row.value;area.disabled=false;save.disabled=false;$("session-feedback-message").textContent="Edit your comments, then tap Save.";
- }catch(e){$("session-feedback-message").textContent="Could not load feedback: "+e.message}
+  if(id!==modalLoadId||modal.classList.contains("hidden"))return;
+  const row=sessionRow(r.content,prefix);
+  area.value=sessionText(row?.value||"");area.dataset.original=area.value;area.disabled=false;sessionSaveState();
+  $("session-feedback-message").textContent=row?"Edit your comments, then tap Save.":"Enter your comments, then tap Save.";
+ }catch(e){if(id===modalLoadId)$("session-feedback-message").textContent="Could not load feedback: "+e.message}
 }
 async function saveSessionFeedback(){
- if(modalSaving)return;
  const modal=$("session-feedback-modal"),area=$("session-feedback-text"),path=modal.dataset.path,prefix=modal.dataset.prefix;
- modalSaving=true;$("session-feedback-save").disabled=true;$("session-feedback-close").disabled=true;$("session-feedback-message").textContent="Saving to GitHub…";
+ if(modalSaving||area.disabled||$("session-feedback-save").disabled)return;
+ const original=sessionValue(area.dataset.original||""),next=sessionValue(area.value);
+ modalSaving=true;area.disabled=true;sessionSaveState();$("session-feedback-close").disabled=true;$("session-feedback-message").textContent="Saving to GitHub…";
  try{
-  // Always use the newest file SHA so edits from another device are preserved.
   const latest=await api("/api/file?path="+encodeURIComponent(path));
-  const lines=latest.content.split("\n"),row=parseFeedback(latest.content).find(x=>x.label.startsWith(prefix));
-  if(!row)throw Error("Session feedback entry was not found.");
-  const savedValue=row.value.trim(),original=area.dataset.original.trim(),next=area.value.trim().replace(/\r?\n/g,"\\n");
+  const row=sessionRow(latest.content,prefix),savedValue=sessionValue(sessionText(row?.value||""));
   if(savedValue!==original&&savedValue!==next)throw Error("Feedback was changed on another device. Copy your text before reopening this session.");
-  lines[row.index]="- "+row.label+": "+(next||"**Not supplied**");
-  await api("/api/feedback",{method:"PUT",body:JSON.stringify({path,content:lines.join("\n"),sha:latest.sha})});
-  area.dataset.original=next;$("session-feedback-message").textContent="Saved to GitHub.";
+  const content=updateFeedbackRow(latest.content,"## Session comments",prefix,next,row);
+  if(content!==latest.content)await api("/api/feedback",{method:"PUT",body:JSON.stringify({path,content,sha:latest.sha})});
+  area.dataset.original=area.value;$("session-feedback-message").textContent="Saved to GitHub.";
   if($("weekselect").value===path&&!state.dirty)await loadFeedback(path);
-  await renderSessions(path);
+  if($("weekselect").value===path)await renderSessions(path);
   modal.classList.add("hidden");
  }catch(e){$("session-feedback-message").textContent="Not saved: "+e.message}
- finally{modalSaving=false;$("session-feedback-save").disabled=false;$("session-feedback-close").disabled=false}
+ finally{modalSaving=false;area.disabled=false;sessionSaveState();$("session-feedback-close").disabled=false}
 }
+$("session-feedback-text").addEventListener("input",sessionSaveState);
 $("session-feedback-save").onclick=saveSessionFeedback;
 $("session-feedback-close").onclick=closeSessionFeedback;
 $("session-feedback-modal").addEventListener("click",e=>{if(e.target===$("session-feedback-modal"))closeSessionFeedback()});
@@ -253,7 +288,7 @@ async function renderSessions(path){
      }
 
      if(sessionFeedbackPrefix(date,d)){
-       const feedback=feedbackByDate[date]||"";
+       const feedback=feedbackByDate[sessionFeedbackPrefix(date,d)]||"";
        const details=el("details",{class:"session-feedback-fold"});
        if(state.feedbackOpen[path+"|"+date])details.open=true;
        const summary=el("summary",{},feedback?"View feedback":"No feedback yet");
@@ -316,9 +351,14 @@ function parseFeedback(content){
 function renderFeedbackForm(content){
  const root=$("feedbackfields");root.replaceChildren();
  state.feedbackRows=parseFeedback(content).filter(row=>row.section==="## Weekly observations");
- if(!state.feedbackRows.length){
-  root.append(el("p",{class:"muted"},"No weekly observation fields are available for this week."));
-  return;
+ const defaults=[
+  ["Recovery and energy",/^(Recovery and energy|Energy\/recovery)$/i],
+  ["Soreness or pain",/^(Soreness or pain|Pain\/soreness)$/i],
+  ["Bouldering",/^Bouldering$/i],
+  ["Kit and fuel",/^Kit(?: and fuel|, pack, fuel and fluid observations)$/i]
+ ];
+ for(const [label,alias] of defaults){
+  if(!state.feedbackRows.some(row=>alias.test(row.label)))state.feedbackRows.push({label,section:"## Weekly observations",value:""});
  }
  let last="";
  for(const row of state.feedbackRows){
@@ -328,6 +368,16 @@ function renderFeedbackForm(content){
   area.addEventListener("input",()=>{state.dirty=true;$("savestatus").textContent="Unsaved changes";});
   wrap.append(label,area);root.append(wrap);
  }
+}
+function mergeWeeklyFeedback(content,rows){
+ for(const row of rows){
+  const next=row.area.value.trim().replace(/\r?\n/g,"; ");
+  if(next===row.value.trim())continue;
+  const current=parseFeedback(content).find(x=>x.label===row.label&&x.section===row.section);
+  if((current?.value||"")!==row.value&&(current?.value||"")!==next)throw Error("A weekly observation changed on another device. Reload before saving.");
+  content=updateFeedbackRow(content,row.section,row.label,next,current);
+ }
+ return content;
 }
 async function loadFeedback(path){if(state.dirty&&!confirm("Discard unsaved feedback edits?"))return false;try{const r=await api("/api/file?path="+encodeURIComponent(path));state.feedbackOriginal=r.content;renderFeedbackForm(r.content);state.sha=r.sha;state.dirty=false;$("savestatus").textContent="";return true}catch(e){$("savestatus").textContent=e.message;return false}}
 function ukWeekStart(now=new Date()){
@@ -471,28 +521,21 @@ window.addEventListener("pageshow",()=>{if(!document.hidden)void refreshCurrentW
 setInterval(()=>{if(!document.hidden)void refreshCurrentWeek()},60000);
 $("reload").onclick=()=>loadFeedback($("weekselect").value);
 $("save").onclick=async()=>{
- const button=$("save");button.disabled=true;$("savestatus").textContent="Saving…";
+ const button=$("save"),select=$("weekselect"),reload=$("reload");
+ if(button.disabled||select.disabled)return;
+ const path=select.value,rows=state.feedbackRows;
+ button.disabled=true;select.disabled=true;reload.disabled=true;
+ for(const row of rows)row.area.disabled=true;
+ $("savestatus").textContent="Saving…";
  try{
-  const path=$("weekselect").value;
   const latest=await api("/api/file?path="+encodeURIComponent(path));
-  const latestRows=parseFeedback(latest.content);
-  const originalRows=parseFeedback(state.feedbackOriginal);
-  const lines=latest.content.split("\n");
-  for(const row of state.feedbackRows){
-   const original=originalRows.find(x=>x.label===row.label&&x.section===row.section);
-   const current=latestRows.find(x=>x.label===row.label&&x.section===row.section);
-   if(!current)throw Error("Weekly observation field no longer exists: "+row.label);
-   const next=row.area.value.trim().replace(/\r?\n/g,"; ");
-   if(current.value!==(original?.value||"")&&current.value!==next)throw Error("A weekly observation changed on another device. Reload before saving.");
-   lines[current.index]="- "+current.label+": "+(next||"**Not supplied**");
-  }
-  const content=lines.join("\n");
-  const r=await api("/api/feedback",{method:"PUT",body:JSON.stringify({path,content,sha:latest.sha})});
+  const content=mergeWeeklyFeedback(latest.content,rows);
+  const r=content===latest.content?latest:await api("/api/feedback",{method:"PUT",body:JSON.stringify({path,content,sha:latest.sha})});
   state.sha=r.sha;state.feedbackOriginal=content;renderFeedbackForm(content);state.dirty=false;
   $("savestatus").textContent="Saved to GitHub · "+new Date().toLocaleTimeString("en-GB");
   await renderSessions(path);
  }catch(e){$("savestatus").textContent="Not saved: "+e.message}
- finally{button.disabled=false}
+ finally{button.disabled=false;select.disabled=false;reload.disabled=false;for(const row of state.feedbackRows)row.area.disabled=false}
 };
 window.addEventListener("beforeunload",e=>{if(state.dirty){e.preventDefault();e.returnValue=""}});
 (async()=>{try{await exchangeTicket();if(state.token)await loadIndex();else status(API?"Sign in to view your private training plan.":"API not configured yet; see portal/DEPLOY.md.")}catch(e){status(e.message,true);if(e.message.includes("Unauthorized")||e.message.includes("session")){state.token="";sessionStorage.removeItem("eryri_session")}}})();
