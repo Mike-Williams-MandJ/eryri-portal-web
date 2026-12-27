@@ -95,3 +95,21 @@ test('discomfort label displays while preserving the existing stored field',asyn
  assert.match(f.content,/- Soreness or pain: Updated observation/);
  assert.doesNotMatch(f.content,/- Soreness, pain or discomfort\?:/);
 });
+
+test('rest and recovery days show no workout planned rather than workout details',async()=>{
+ const f=fixture(base,{render:true});
+ f.run('weeklyWorkoutData=async()=>({strength:{start_date:"2026-12-21",schedule:[{date:"2026-12-21",kind:"rest",title:"Rest and recovery",details:"Monitor recovery."},{date:"2026-12-22",kind:"run",title:"Easy run"},{date:"2026-12-25",kind:"rest",title:"Christmas Day – rest"}]}})');
+ await f.run('renderSessions($("weekselect").value)');
+ const cards=f.get('sessions').children;
+ for(const day of ['Mon 21 Dec','Fri 25 Dec','Sun 27 Dec']){
+  const card=cards.find(c=>c.querySelector('h3')?.textContent.startsWith(day));
+  assert.ok(card,day);
+  assert.ok(card.querySelectorAll('p').some(n=>n.textContent==='No workout planned'),day);
+  assert.equal(card.querySelector('.session-plan-fold'),null,day);
+  assert.ok(card.querySelector('.session-feedback-fold'),day);
+ }
+ const monday=cards.find(c=>c.querySelector('h3')?.textContent.startsWith('Mon 21 Dec'));
+ assert.ok(monday.querySelectorAll('p').some(n=>n.textContent==='Monitor recovery.'));
+ const tuesday=cards.find(c=>c.querySelector('h3')?.textContent.startsWith('Tue 22 Dec'));
+ assert.equal(tuesday.querySelector('.session-plan-fold').querySelector('summary').textContent,'Workout details');
+});
