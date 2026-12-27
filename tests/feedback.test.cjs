@@ -84,3 +84,14 @@ test('new date-only feedback appears immediately on the card after saving',async
  const sunday=f.get('sessions').children.find(c=>c.querySelector('h3')?.textContent.startsWith('Sun 27 Dec'));
  assert.equal(sunday.querySelector('.session-feedback-fold').querySelector('.session-feedback-copy').textContent,'New Sunday note');
 });
+
+test('discomfort label displays while preserving the existing stored field',async()=>{
+ const f=fixture(base.replace('- Recovery and energy: Existing energy','- Recovery and energy: Existing energy\n- Soreness or pain: Existing observation'));
+ await f.run('loadFeedback($("weekselect").value)');
+ assert.ok(f.get('feedbackfields').querySelectorAll('label').some(n=>n.textContent==='Soreness, pain or discomfort?'));
+ assert.equal(f.run('state.feedbackRows.find(r=>r.label==="Soreness or pain").area.value'),'Existing observation');
+ f.run('state.feedbackRows.find(r=>r.label==="Soreness or pain").area.value="Updated observation"');
+ await f.run('$("save").onclick()');
+ assert.match(f.content,/- Soreness or pain: Updated observation/);
+ assert.doesNotMatch(f.content,/- Soreness, pain or discomfort\?:/);
+});

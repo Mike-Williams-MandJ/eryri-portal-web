@@ -372,7 +372,7 @@ function renderFeedbackForm(content){
  let last="";
  for(const row of state.feedbackRows){
   if(row.section!==last){root.append(el("h3",{},row.section.replace(/^## /,"")));last=row.section}
-  const wrap=el("div",{class:"feedback-field"}),label=el("label",{},row.label),area=el("textarea",{rows:"3",placeholder:"Add your comments (optional)",spellcheck:"true"});
+  const wrap=el("div",{class:"feedback-field"}),label=el("label",{},/^(Soreness or pain|Pain\/soreness)$/i.test(row.label)?"Soreness, pain or discomfort?":row.label),area=el("textarea",{rows:"3",placeholder:"Add your comments (optional)",spellcheck:"true"});
   area.value=row.value;row.area=area;
   area.addEventListener("input",()=>{state.dirty=true;$("savestatus").textContent="Unsaved changes";});
   wrap.append(label,area);root.append(wrap);
